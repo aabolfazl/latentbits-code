@@ -1,0 +1,107 @@
+Run on 2026-11-20, Docker Desktop on macOS, ubuntu:24.04 container, 8 vCPUs
+Kernel: 7.0.14-linuxkit (aarch64)
+Compiler: g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, -std=c++20 -O2 -Wall -Wextra -pthread
+Both files compiled with no warnings.
+
+./per_core 4 1000   (4 pinned shards, SO_REUSEPORT on port 8080, 1000 connections from one client thread)
+
+shard 0 (core 0): 258 connections
+shard 1 (core 1): 248 connections
+shard 2 (core 2): 238 connections
+shard 3 (core 3): 256 connections
+total 1000 of 1000
+---
+shard 0 (core 0): 229 connections
+shard 1 (core 1): 253 connections
+shard 2 (core 2): 288 connections
+shard 3 (core 3): 230 connections
+total 1000 of 1000
+
+list_bench.cpp, run on 2026-11-20, same container and compiler. Host: Apple M4 Pro (8 performance + 4
+efficiency cores), Docker VM with 8 vCPUs. Every thread adds 2,000,000 ints; 5 repeats per case; numbers are
+million adds per second, all threads together. Memory is allocated and touched before the clock starts.
+
+== run A
+threads,mode,run1,run2,run3,run4,run5,median_mops
+1,shared,204.0,193.2,193.0,195.5,191.8,193.2
+1,own+lock,182.9,180.6,184.5,185.2,188.3,184.5
+1,own,226.6,201.2,233.9,245.7,245.8,233.9
+2,shared,7.9,8.7,7.5,7.5,7.3,7.5
+2,own+lock,369.8,365.1,364.8,362.1,356.4,364.8
+2,own,477.5,484.0,484.4,484.0,481.3,484.0
+4,shared,34.2,39.7,39.8,42.1,46.0,39.8
+4,own+lock,290.2,293.7,383.3,341.4,538.5,341.4
+4,own,586.4,818.5,338.3,488.6,499.1,499.1
+8,shared,38.4,38.2,38.2,37.7,38.3,38.2
+8,own+lock,427.7,295.1,423.8,289.0,263.7,295.1
+8,own,432.0,691.3,422.2,439.6,461.1,439.6
+== run B
+threads,mode,run1,run2,run3,run4,run5,median_mops
+1,shared,190.4,192.4,189.8,188.9,191.8,190.4
+1,own+lock,181.8,183.8,180.7,181.4,181.4,181.4
+1,own,240.7,243.9,242.6,237.8,246.2,242.6
+2,shared,7.8,9.4,14.3,15.8,26.6,14.3
+2,own+lock,313.6,277.3,274.2,296.0,337.1,296.0
+2,own,419.3,426.2,428.8,417.2,427.6,426.2
+4,shared,51.2,56.7,54.7,47.6,47.1,51.2
+4,own+lock,336.6,381.6,444.4,357.9,308.0,357.9
+4,own,416.8,488.7,500.2,404.7,504.0,488.7
+8,shared,41.6,37.5,36.8,37.5,37.2,37.5
+8,own+lock,334.8,340.6,259.4,242.7,445.2,334.8
+8,own,402.1,458.7,394.3,524.9,451.8,451.8
+
+An earlier run without touching memory first gave the same picture (8 threads: shared 27.8, own+lock 273.9,
+own 548.7) with more noise; it is not used in the post.
+
+---- Final list_bench.cpp (used in the post): 4 modes, perf counters per thread ----
+Run on 2026-11-20 with `docker run --privileged` (perf_event_open is blocked without it).
+Counters come from the median run of each case. cpu_busy_pct = task-clock / (wall time * threads).
+The Docker VM has no PMU: /sys/bus/event_source/devices lists only breakpoint, kprobe, software,
+tracepoint, uprobe, and every hardware event (cycles, instructions, cache-misses, L1D-read-miss,
+LLC-read-miss) fails with ENOENT. Software events (context-switches, cpu-migrations, page-faults,
+task-clock) work. So the hardware columns are n/a.
+
+== run A
+threads,mode,run1,run2,run3,run4,run5,median_mops,ctx_switches,migrations,cpu_busy_pct,cycles_per_1k_adds,instructions_per_1k_adds,cache_misses_per_1k_adds,l1d_misses_per_1k_adds
+1,shared,188.0,181.3,179.5,183.9,180.1,181.3,0,0,100,n/a,n/a,n/a,n/a
+1,own+lock,184.2,164.8,180.1,184.4,183.7,183.7,0,0,100,n/a,n/a,n/a,n/a
+1,own,230.4,235.3,233.9,234.4,235.2,234.4,0,0,100,n/a,n/a,n/a,n/a
+1,own-packed,227.8,230.7,231.0,225.3,228.4,228.4,0,0,100,n/a,n/a,n/a,n/a
+2,shared,17.1,16.0,17.9,16.8,17.6,17.1,107,0,100,n/a,n/a,n/a,n/a
+2,own+lock,352.8,356.9,339.6,345.0,349.9,349.9,1,0,98,n/a,n/a,n/a,n/a
+2,own,468.7,453.7,456.7,461.7,464.7,461.7,0,0,98,n/a,n/a,n/a,n/a
+2,own-packed,241.8,246.6,226.2,225.3,235.3,235.3,2,0,90,n/a,n/a,n/a,n/a
+4,shared,28.6,31.5,33.4,33.5,32.6,32.6,42786,0,76,n/a,n/a,n/a,n/a
+4,own+lock,362.1,258.3,342.7,245.5,237.0,258.3,2,0,78,n/a,n/a,n/a,n/a
+4,own,576.7,374.7,441.8,504.6,472.7,472.7,0,0,93,n/a,n/a,n/a,n/a
+4,own-packed,256.9,307.2,324.8,341.0,321.5,321.5,0,0,96,n/a,n/a,n/a,n/a
+8,shared,28.6,28.7,26.7,30.4,31.9,28.7,141217,0,64,n/a,n/a,n/a,n/a
+8,own+lock,375.0,396.0,273.4,442.4,371.2,375.0,13,0,75,n/a,n/a,n/a,n/a
+8,own,645.9,562.4,544.4,560.3,544.8,560.3,13,0,74,n/a,n/a,n/a,n/a
+8,own-packed,299.1,257.4,233.4,221.2,230.1,233.4,14,0,70,n/a,n/a,n/a,n/a
+== run B
+threads,mode,run1,run2,run3,run4,run5,median_mops,ctx_switches,migrations,cpu_busy_pct,cycles_per_1k_adds,instructions_per_1k_adds,cache_misses_per_1k_adds,l1d_misses_per_1k_adds
+1,shared,179.7,178.5,177.7,181.9,181.3,179.7,0,0,99,n/a,n/a,n/a,n/a
+1,own+lock,169.8,174.9,173.4,174.6,174.2,174.2,0,0,100,n/a,n/a,n/a,n/a
+1,own,208.6,215.0,211.8,211.4,209.5,211.4,0,0,99,n/a,n/a,n/a,n/a
+1,own-packed,200.8,207.4,207.7,209.0,206.9,207.4,0,0,99,n/a,n/a,n/a,n/a
+2,shared,24.2,21.6,11.2,15.8,17.4,17.4,428,0,98,n/a,n/a,n/a,n/a
+2,own+lock,271.0,317.1,306.1,338.7,345.7,317.1,0,0,97,n/a,n/a,n/a,n/a
+2,own,426.7,428.8,424.4,412.3,428.2,426.7,1,0,97,n/a,n/a,n/a,n/a
+2,own-packed,222.7,223.8,218.9,215.5,253.8,222.7,0,0,88,n/a,n/a,n/a,n/a
+4,shared,39.5,34.4,35.2,25.2,26.5,34.4,49949,0,71,n/a,n/a,n/a,n/a
+4,own+lock,266.5,319.7,447.5,545.0,377.9,377.9,1,0,85,n/a,n/a,n/a,n/a
+4,own,498.7,597.5,532.2,793.5,427.2,532.2,0,0,79,n/a,n/a,n/a,n/a
+4,own-packed,316.0,337.5,325.8,340.6,335.9,335.9,2,0,97,n/a,n/a,n/a,n/a
+8,shared,32.2,31.8,33.4,40.6,38.9,33.4,134919,0,61,n/a,n/a,n/a,n/a
+8,own+lock,398.4,425.7,412.7,334.7,264.8,398.4,8,0,71,n/a,n/a,n/a,n/a
+8,own,534.9,521.1,637.1,712.2,612.3,612.3,11,0,76,n/a,n/a,n/a,n/a
+8,own-packed,234.2,274.4,290.8,262.3,241.6,262.3,8,0,70,n/a,n/a,n/a,n/a
+
+cpu_busy_pct is not used in the post: with 8 threads even the lock-free cases show 70-76%, because threads
+finish at different times in the VM, so it mixes waiting with imbalance.
+
+Not measured: a full server comparison (accept, syscalls, network). The list benchmark isolates the list only.
+Not measured: hardware cache misses (no PMU in the VM).
+Not compiled: the Seastar snippet in the post. It was checked against the Seastar headers at
+commit b3a0325ac2c85a07dabde0211e6c035c2bef8265 (2026-11-17) and the official tutorial.

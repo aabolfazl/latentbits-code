@@ -1,0 +1,27 @@
+== io_uring with Docker's default seccomp profile
+io_uring_queue_init: Operation not permitted
+exit 1
+== machine
+Linux 7.0.14-linuxkit
+8
+g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+liburing 2.5-1build1
+disk filesystem ext2/ext3
+== edge_once
+level-triggered  8 wake-ups, 8192 of 8192 bytes read
+edge-triggered   1 wake-ups, 1024 of 8192 bytes read
+== files
+epoll_ctl on a regular file: Operation not permitted
+pread with O_NONBLOCK: 0 of 400 said EAGAIN; the thread went to sleep 399 times; median 24 us in the call
+io_uring read:         the thread went to sleep 0 times; median 4 us to submit, 27 us until the data was there
+== bench
+server     connections    thousand messages/s  server CPU us/message       syscalls/message       switches/message
+threads              1             39 (36-40)       6.66 (6.27-7.58)    2.000 (2.000-2.000)    1.000 (0.999-1.000)
+epoll                1             37 (36-38)       7.03 (6.71-7.41)    3.000 (3.000-3.000)    1.000 (0.999-1.000)
+io_uring             1             38 (36-41)       7.35 (7.15-8.02)    2.000 (2.000-2.000)    0.999 (0.999-1.000)
+threads             64          197 (172-228)       5.07 (4.39-5.81)    2.000 (2.000-2.000)    1.000 (1.000-1.003)
+epoll               64          336 (306-357)       2.96 (2.79-3.25)    2.020 (2.018-2.022)    0.001 (0.001-0.001)
+io_uring            64          421 (348-473)       2.38 (2.11-2.87)    0.032 (0.031-0.032)    0.000 (0.000-0.000)
+threads           1000          157 (145-182)       6.34 (5.50-6.91)    2.000 (2.000-2.000)    0.999 (0.999-1.000)
+epoll             1000          228 (211-263)       4.38 (3.80-4.73)    2.001 (2.001-2.002)    0.000 (0.000-0.000)
+io_uring          1000          268 (215-401)       3.74 (2.49-4.64)    0.002 (0.002-0.002)    0.000 (0.000-0.000)

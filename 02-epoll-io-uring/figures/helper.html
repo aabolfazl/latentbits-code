@@ -1,0 +1,280 @@
+<style>
+/* Shared by every figure: the site's colours in light and dark, text, controls, and the tones of isometric solids. */
+:root{color-scheme:light;--paper:#f9f9f6;--ink:#242624;--muted:#676c68;--line:#e1e4de;--s1:#1764e8;--s2:#c2410c;
+--top:#ffffff;--left:#f1f2ee;--right:#e6e8e2;--edge:#a3a9a2;--mix:#ffffff;
+--one:#257de0;--two:#f47230;--three:#00b894;
+--sans:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+html[data-theme=dark]{color-scheme:dark;--paper:#181c1c;--ink:#e3e6de;--muted:#9aa59e;--line:#323a36;--s1:#4a8ae8;--s2:#dd7430;
+--top:#2a3130;--left:#202626;--right:#1a1f1f;--edge:#66716b;--mix:#181c1c;
+--one:#338ced;--two:#e76624;--three:#00a888}
+*{box-sizing:border-box}
+body{margin:0;padding:14px 12px;background:var(--paper);color:var(--ink);font:13px/1.5 var(--sans);overflow:hidden}
+svg{display:block;margin:0 auto;overflow:visible}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin:0 0 12px;font-size:12px;color:var(--muted)}
+.bar>span{display:inline-flex;align-items:center;gap:7px}
+.key{width:10px;height:10px;border-radius:2px;background:var(--key)}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:20px 28px}
+.panels>*{min-width:0}
+h3{margin:0;font:600 13px/1.4 var(--sans)}
+.say{margin:0 0 4px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+button{margin-inline-start:auto;font:12px var(--sans);color:var(--ink);background:none;border:1px solid var(--line);border-radius:5px;padding:2px 9px;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--s1);outline-offset:2px}
+.tip{position:fixed;z-index:1;padding:4px 8px;border-radius:5px;background:var(--ink);color:var(--paper);font:12px/1.4 var(--sans);pointer-events:none;max-width:260px}
+.tick{fill:var(--muted);font:400 11px var(--sans);font-variant-numeric:tabular-nums}
+.grid{stroke:var(--line);stroke-width:1}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.solid{stroke:var(--edge);stroke-width:1;stroke-linejoin:round}
+.solid .top{fill:var(--top)}.solid .left{fill:var(--left)}.solid .right{fill:var(--right)}
+.solid.on{--tone:var(--s1)}.solid.call{--tone:var(--s2)}
+.solid:is(.on,.call){stroke:var(--tone)}
+.solid:is(.on,.call) .top{fill:color-mix(in srgb,var(--tone) 22%,var(--mix))}
+.solid:is(.on,.call) .left{fill:color-mix(in srgb,var(--tone) 38%,var(--mix))}
+.solid:is(.on,.call) .right{fill:color-mix(in srgb,var(--tone) 54%,var(--mix))}
+.solid.asleep{stroke-dasharray:3 3}
+.lane{fill:none;stroke:var(--edge);stroke-width:1}
+.flow{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.border{fill:none;stroke:var(--muted);stroke-width:1;stroke-dasharray:2 4}
+.leader{fill:none;stroke:var(--edge);stroke-width:1}
+.anchor{fill:var(--paper);stroke:var(--edge);stroke-width:1}
+.name{fill:var(--ink);font:600 12px var(--sans)}
+.note{fill:var(--muted);font:400 11px var(--sans)}
+.step{fill:var(--paper);stroke:var(--edge);stroke-width:1}
+</style>
+<script>
+// Isometric line drawing for the site's figures: world units in, SVG out.
+// x runs down to the right, y down to the left, z straight up. A box is {x, y, z, w, d, h}: w along x, d along y.
+// Its visible faces are the top, the left one (its largest y) and the right one (its largest x).
+
+const COS = Math.cos(Math.PI / 6);
+const flat = (x, y, z) => [(x - y) * COS, (x + y) / 2 - z];
+const round = n => Math.round(n * 100) / 100;
+
+// Fits every box into `width` pixels. Pass each box at every place it can reach, and leave room for labels with
+// `above` and `below`. at(x, y, z) then gives the pixel of any world point.
+function project(boxes, {width, pad = 8, above = 0, below = 0}) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const {x, y, z = 0, w, d, h = 0} of boxes) {
+    left = Math.min(left, flat(x, y + d, 0)[0]);
+    right = Math.max(right, flat(x + w, y, 0)[0]);
+    top = Math.min(top, flat(x, y, z + h)[1]);
+    bottom = Math.max(bottom, flat(x + w, y + d, z)[1]);
+  }
+  const scale = (width - 2 * pad) / (right - left);
+  return {
+    scale, width, height: Math.ceil((bottom - top) * scale + 2 * pad + above + below),
+    at(x, y, z = 0) {
+      const [px, py] = flat(x, y, z);
+      return [round((px - left) * scale + pad), round((py - top) * scale + pad + above)];
+    },
+  };
+}
+
+// a can be painted before b: some axis separates them with a on the far side.
+const beyond = (a, b) => a.x + a.w <= b.x || a.y + a.d <= b.y || (a.z ?? 0) + (a.h ?? 0) <= (b.z ?? 0);
+
+// Boxes that do not cut into each other, back to front.
+function paintOrder(boxes) {
+  const left = [...boxes], order = [];
+  while (left.length) {
+    const next = left.findIndex(b => !left.some(a => a !== b && beyond(a, b) && !beyond(b, a)));
+    if (next < 0) throw new Error('These boxes cut into each other or overlap in a ring');
+    order.push(...left.splice(next, 1));
+  }
+  return order;
+}
+
+const outline = points => `M${points.map(p => p.join(' ')).join('L')}Z`;
+
+function faces(at, {x, y, z = 0, w, d, h = 0}) {
+  const X = x + w, Y = y + d, Z = z + h;
+  return {
+    left: outline([at(x, Y, Z), at(X, Y, Z), at(X, Y, z), at(x, Y, z)]),
+    right: outline([at(X, y, Z), at(X, Y, Z), at(X, Y, z), at(X, y, z)]),
+    top: outline([at(x, y, Z), at(X, y, Z), at(X, Y, Z), at(x, Y, Z)]),
+  };
+}
+
+function node(parent, name, attributes = {}, text) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const key in attributes) el.setAttribute(key, attributes[key]);
+  if (text !== undefined) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+// Draws a solid and returns it. Its class sets the tone: none, "on" (the data), "call" (the second accent), "asleep".
+function solid(parent, at, shape, look = '') {
+  const g = node(parent, 'g', {class: `solid ${look}`});
+  for (const face of ['left', 'right', 'top']) node(g, 'path', {class: face});
+  return place(g, at, shape);
+}
+
+// Moves or resizes a solid that is already drawn.
+function place(g, at, shape) {
+  const d = faces(at, shape);
+  for (const path of g.children) path.setAttribute('d', d[path.getAttribute('class')]);
+  return g;
+}
+
+// A standing cylinder: a disk, a database, a post. x, y is the centre.
+function cylinder(parent, {at, scale}, {x, y, z = 0, r, h}, look = '') {
+  const a = round(r * COS * Math.SQRT2 * scale), b = round(r * Math.SQRT1_2 * scale);
+  const [cx, top] = at(x, y, z + h), bottom = at(x, y, z)[1];
+  const g = node(parent, 'g', {class: `solid ${look}`});
+  node(g, 'path', {class: 'left', d: `M${cx - a} ${top}V${bottom}A${a} ${b} 0 0 0 ${cx + a} ${bottom}V${top}Z`});
+  node(g, 'ellipse', {class: 'top', cx, cy: top, rx: a, ry: b});
+  return g;
+}
+
+// A line through world points: a lane, a connector, a border on the ground. Keep it along the axes.
+function path(parent, at, points, look) {
+  return node(parent, 'path', {class: look, d: `M${points.map(p => at(...p).join(' ')).join('L')}`});
+}
+
+// The same with a head at the far end, to show which way things go. `from` and `to` differ along one axis.
+function arrow(parent, at, from, to, look = 'flow') {
+  const [x, y, z = 0] = to, sx = Math.sign(x - from[0]), sy = Math.sign(y - from[1]);
+  const wing = side => [x - 6 * sx + 4 * side * sy, y - 6 * sy + 4 * side * sx, z];
+  path(parent, at, [from, to], look);
+  return path(parent, at, [wing(1), to, wing(-1)], look);
+}
+
+// Where something is at second t, when it passes `stops` of {t, x, y, z} in a straight line from one to the next.
+// null before the first stop and after the last, so a thing exists only while it has somewhere to be.
+function along(stops, t) {
+  const next = stops.findIndex(stop => t < stop.t);
+  if (next < 1) return null;
+  const a = stops[next - 1], b = stops[next], f = (t - a.t) / (b.t - a.t);
+  return {x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f};
+}
+
+// Upright text. With `from`, a leader runs straight up from that world point to the text.
+function label(parent, at, {on, from, rise = 0, text, anchor = 'middle', look = 'name'}) {
+  const [x, y] = at(...(from ?? on));
+  if (from) {
+    node(parent, 'path', {class: 'leader', d: `M${x} ${y}V${y - rise + 5}`});
+    node(parent, 'circle', {class: 'anchor', cx: x, cy: y, r: 2});
+  }
+  return node(parent, 'text', {class: look, x, y: y - rise, 'text-anchor': anchor}, text);
+}
+
+// The exact numbers behind a mark, on hover and on keyboard focus.
+function hint(target, text) {
+  const tip = document.querySelector('.tip') ?? document.body.appendChild(Object.assign(document.createElement('div'), {className: 'tip', hidden: true}));
+  const show = () => {
+    const at = target.getBoundingClientRect();
+    tip.textContent = text, tip.hidden = false;
+    tip.style.left = `${Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, at.x + at.width / 2 - tip.offsetWidth / 2))}px`;
+    tip.style.top = `${Math.max(4, at.y - tip.offsetHeight - 6)}px`;
+  };
+  target.setAttribute('tabindex', '0'), target.setAttribute('role', 'img'), target.setAttribute('aria-label', text);
+  for (const event of ['pointerenter', 'focus']) target.addEventListener(event, show);
+  for (const event of ['pointerleave', 'blur']) target.addEventListener(event, () => {tip.hidden = true;});
+}
+
+// What the Vector animation block expects from a figure: follow the site's theme, redraw when the width changes,
+// play only while visible, and show the last frame when the reader prefers reduced motion.
+// draw() builds the picture at the current width. render(t), for a moving figure, sets it to second t.
+function figure({draw, render, seconds = 0}) {
+  const button = document.querySelector('button[data-play]');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let now = still ? seconds : 0, playing = false, visible = true, last = 0, width = 0;
+
+  const paint = () => {draw(); render?.(now);};
+  const name = () => {if (button) button.textContent = playing ? 'Pause' : now >= seconds ? 'Play again' : 'Play';};
+  const frame = time => {
+    if (!playing) return;
+    if (visible && !document.hidden) now = Math.min(seconds, now + (last ? Math.min(0.08, (time - last) / 1000) : 0));
+    last = time;
+    render(now);
+    if (now >= seconds) playing = false, name();
+    else requestAnimationFrame(frame);
+  };
+  const play = () => {
+    if (now >= seconds) now = 0;
+    playing = true, last = 0, name();
+    requestAnimationFrame(frame);
+  };
+
+  addEventListener('message', event => {
+    if (event.source !== parent) return;
+    const {type, theme} = event.data ?? {};
+    if (type === 'knowpow-visibility') visible = !!event.data.visible;
+    if (type === 'knowpow-theme' && ['dark', 'light'].includes(theme)) document.documentElement.dataset.theme = theme;
+  });
+  new ResizeObserver(() => {
+    if (document.body.clientWidth === width) return;
+    width = document.body.clientWidth;
+    paint();
+  }).observe(document.body);
+  paint(), name();
+
+  if (!render || !seconds) return;
+  button?.addEventListener('click', () => {
+    if (playing) playing = false, name();
+    else play();
+  });
+  if (!still) new IntersectionObserver((entries, observer) => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    observer.disconnect();
+    play();
+  }, {threshold: .4}).observe(document.body);
+}
+</script>
+<div class="bar" aria-hidden="true">
+  <span><i class="key" style="--key:var(--s1)"></i>one write</span>
+  <span>dashed: asleep</span>
+  <button type="button" data-play>Play</button>
+</div>
+<p class="say" style="text-align:center;min-height:1.5em"></p>
+<svg role="img" aria-label="The event loop gives a write to one of three helper threads. The helper sleeps until the disk has the bytes. Then an eventfd tells the event loop that the write is done. The event loop never waits for the disk."></svg>
+<script>
+const svg = document.querySelector('svg'), say = document.querySelector('.say');
+const FLOOR = {x: 0, y: 0, z: 0, w: 136, d: 84, h: 6};
+const LOOP = {x: 14, y: 27, z: 6, w: 30, d: 30, h: 32};
+const HELPERS = [6, 33, 60].map(y => ({x: 92, y, z: 6, w: 22, d: 18, h: 16}));
+const DISK = {x: 204, y: 42, r: 25, h: 9}, PLATES = [0, 11, 22];
+const AROUND = {x: DISK.x - 25, y: DISK.y - 25, z: 0, w: 50, d: 50, h: 31};
+
+// Where the write is: handed over, on its way to the disk, being written, and the answer on its way back.
+const STEPS = [
+  {end: 1.2, text: '1. the event loop hands the write to a helper thread', from: 44, to: 84, z: 6},
+  {end: 2.2, text: '2. the helper calls pwrite and fdatasync, and sleeps', from: 114, to: 172, z: 0},
+  {end: 4.4, text: '2. the helper sleeps. The event loop serves its sockets', from: 172, to: 172, z: 0},
+  {end: 5.2, text: '3. the disk has it, the helper wakes up', from: 172, to: 114, z: 0},
+  {end: 6.4, text: '4. an eventfd tells epoll_wait that the write is done', from: 84, to: 44, z: 6},
+];
+let view, helper, write, plates;
+
+function draw() {
+  view = project([FLOOR, LOOP, AROUND], {width: Math.min(460, document.body.clientWidth - 24), above: 26, below: 4});
+  const {at} = view;
+  svg.replaceChildren();
+  svg.setAttribute('width', view.width), svg.setAttribute('height', view.height);
+  solid(svg, at, FLOOR);
+  path(svg, at, [[44, 42, 6], [92, 42, 6]], 'lane'), path(svg, at, [[136, 42, 0], [DISK.x - 25, 42, 0]], 'lane');
+  path(svg, at, [[114, 42, 6], [136, 42, 6], [136, 42, 0]], 'lane');
+  solid(svg, at, LOOP);
+  solid(svg, at, HELPERS[0]);
+  write = solid(svg, at, LOOP, 'on');
+  helper = solid(svg, at, HELPERS[1]);
+  solid(svg, at, HELPERS[2]);
+  plates = PLATES.map(z => cylinder(svg, view, {...DISK, z}));
+  label(svg, at, {from: [29, 42, 38], rise: 24, text: 'event loop'});
+  label(svg, at, {from: [103, 15, 22], rise: 40, text: 'helper threads'});
+  label(svg, at, {from: [DISK.x, DISK.y, 31], rise: 36, text: 'disk'});
+}
+
+function render(t) {
+  const i = STEPS.findIndex(step => t < step.end), step = STEPS[i] ?? STEPS.at(-1);
+  const start = STEPS[i - 1]?.end ?? 0, f = i < 0 ? 1 : (t - start) / (step.end - start);
+  const working = t >= STEPS[1].end && t < STEPS[2].end;
+  place(write, view.at, {x: step.from + (step.to - step.from) * f, y: 38, z: step.z, w: 8, d: 8, h: 8});
+  write.setAttribute('visibility', working || i < 0 ? 'hidden' : 'visible');
+  helper.setAttribute('class', t >= STEPS[0].end && t < STEPS[3].end ? 'solid asleep' : 'solid');
+  plates.forEach((plate, k) => plate.setAttribute('class', working && k === Math.floor(t * 3) % 3 ? 'solid on' : 'solid'));
+  say.textContent = step.text;
+}
+figure({seconds: STEPS.at(-1).end + 0.4, draw, render});
+</script>

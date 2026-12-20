@@ -1,0 +1,7 @@
+Linux 7.0.14-linuxkit
+epoll_ctl on a regular file: Operation not permitted
+pread with O_NONBLOCK: 0 of 400 said EAGAIN; the thread went to sleep 399 times; median 21 us in the call
+pwrite + fdatasync:    400 times; the thread went to sleep 800 times; median 66 us in the calls
+helper thread:         epoll_wait reported the finished write
+io_uring read:         the thread went to sleep 0 times; median 3 us to submit, 17 us until the data was there
+io_uring write+fsync:  the thread went to sleep 0 times; median 1 us to submit, 66 us until the disk had it
